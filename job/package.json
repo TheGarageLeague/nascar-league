@@ -1,0 +1,9 @@
+﻿{
+  "name": "nascar-league-job",
+  "private": true,
+  "type": "module",
+  "description": "Random picks after each deadline and Monday results for the Anchor NW NASCAR League.",
+  "dependencies": {
+    "firebase-admin": "^12.0.0"
+  }
+}

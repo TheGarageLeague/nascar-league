@@ -1,0 +1,70 @@
+rules_version = '2';
+// Anchor NW NASCAR League database rules. Paste all of this into Firebase: Firestore Database, Rules tab, then Publish.
+// The admin's email below must be the same one as in config.js.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.email == 'anchormysoul@gmail.com' && request.auth.token.email_verified == true; }
+    function joinOpen() { return request.time < timestamp.value(1803196740000); }
+    function name(v) { return v is string && v.size() > 0 && v.size() <= 20; }
+    function picksOk(d) { return d.picks is map && d.picks.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25']) && d.picks.values().hasOnly([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]) && d.picks.values().toSet().size() == d.picks.size(); }
+    function player(d) { return d.keys().hasOnly(['nick', 'first', 'picks', 'auto']) && d.keys().hasAll(['nick', 'first', 'picks', 'auto']) && name(d.nick) && name(d.first) && d.auto is map && picksOk(d); }
+    function same(k) { return request.resource.data.picks.get(k, -1) == resource.data.picks.get(k, -1); }
+    // A pick can't change once its race has locked at 11:59 PM Pacific the night before.
+    function lockedPicksSame() {
+      return true &&
+        (request.time < timestamp.value(1803196740000) || same('0')) &&
+        (request.time < timestamp.value(1803801540000) || same('1')) &&
+        (request.time < timestamp.value(1804406340000) || same('2')) &&
+        (request.time < timestamp.value(1805011140000) || same('3')) &&
+        (request.time < timestamp.value(1805612340000) || same('4')) &&
+        (request.time < timestamp.value(1806821940000) || same('5')) &&
+        (request.time < timestamp.value(1807426740000) || same('6')) &&
+        (request.time < timestamp.value(1808031540000) || same('7')) &&
+        (request.time < timestamp.value(1808636340000) || same('8')) &&
+        (request.time < timestamp.value(1809241140000) || same('9')) &&
+        (request.time < timestamp.value(1809845940000) || same('10')) &&
+        (request.time < timestamp.value(1810450740000) || same('11')) &&
+        (request.time < timestamp.value(1811660340000) || same('12')) &&
+        (request.time < timestamp.value(1812265140000) || same('13')) &&
+        (request.time < timestamp.value(1812869940000) || same('14')) &&
+        (request.time < timestamp.value(1813474740000) || same('15')) &&
+        (request.time < timestamp.value(1814079540000) || same('16')) &&
+        (request.time < timestamp.value(1814684340000) || same('17')) &&
+        (request.time < timestamp.value(1815289140000) || same('18')) &&
+        (request.time < timestamp.value(1815893940000) || same('19')) &&
+        (request.time < timestamp.value(1816498740000) || same('20')) &&
+        (request.time < timestamp.value(1817103540000) || same('21')) &&
+        (request.time < timestamp.value(1818226740000) || same('22')) &&
+        (request.time < timestamp.value(1818917940000) || same('23')) &&
+        (request.time < timestamp.value(1819436340000) || same('24')) &&
+        (request.time < timestamp.value(1820127540000) || same('25'));
+    }
+
+    // Everyone can see players, picks and results. A player can change only their own picks, and only before each lock.
+    match /players/{uid} {
+      allow read: if true;
+      allow create: if (isAdmin() && player(request.resource.data))
+        || (signedIn() && request.auth.uid == uid && joinOpen() && player(request.resource.data)
+            && request.resource.data.picks.size() == 0 && request.resource.data.auto.size() == 0);
+      allow update: if (isAdmin() && player(request.resource.data))
+        || (signedIn() && request.auth.uid == uid && player(request.resource.data)
+            && request.resource.data.nick == resource.data.nick && request.resource.data.first == resource.data.first
+            && request.resource.data.auto == resource.data.auto && lockedPicksSame());
+      allow delete: if isAdmin();
+    }
+    // Only the admin enters results. The results job uses its own key, which skips these rules.
+    match /results/{race} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    // The Changes page. Players add entries for their own changes. Only the admin can change or remove entries.
+    match /log/{id} {
+      allow read: if true;
+      allow create: if isAdmin() || (signedIn() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.by == getAfter(/databases/$(database)/documents/players/$(request.auth.uid)).data.nick
+        && request.resource.data.text is string && request.resource.data.text.size() < 1000 && !('undone' in request.resource.data));
+      allow update, delete: if isAdmin();
+    }
+  }
+}
