@@ -280,7 +280,7 @@ let S = League.empty(), tab = 'board', me = null, draft = {}, race = null, note 
 // Accounts and saving. BE is the Firebase connection (or the demo store); it calls start() when ready.
 let BE = null, user = null, loaded = false;
 const clone = v => JSON.parse(JSON.stringify(v));
-const adminUser = () => !!user && user.verified && !!user.email && user.email.toLowerCase() === CONFIG.adminEmail.toLowerCase();
+const adminUser = (u = user) => !!u && u.verified && !!u.email && u.email.toLowerCase() === CONFIG.adminEmail.toLowerCase();
 const who = () => { if (!user) return null; const pid = Object.hasOwn(S.players, user.uid) ? user.uid : undefined; return adminUser() ? {admin: true, pid} : pid ? {pid} : null; };
 const isAdmin = () => adminUser();
 // The same seed gives the same random picks, so a change can be compared with the league as it stood.
@@ -413,14 +413,14 @@ const views = {
     <h2>Who can change what</h2><ul>
     <li>Everyone can see the standings, picks and results.</li>
     <li>You sign in with your email to change your own picks. You can't change anyone else's.</li>
-    <li>The admin can change anything, including locked picks, results and players. Every change is listed on the Changes page.</li></ul>
+    <li>The admin can change anything, including locked picks, results and players. Every change is recorded in a list that only the admin can see.</li></ul>
     <h2>Scoring</h2><ul>
     <li>You score your driver's finishing position, so 4th place is 4 points.</li>
     <li>Picking the winner takes 10 points off. With 1 point for finishing 1st, that race scores -9.</li>
     <li>A driver who doesn't start scores one more than the number of cars in the race.</li>
     <li>As in golf, the lowest total wins. If players are tied on points, the one with the most wins is ahead. If their wins match too, it goes to the best average finish. If that matches, it goes to the most 2nd-place finishes, then 3rd, and so on. Players who match on every finish share the place.</li>
     <li>Results, standings and the weekly recap are posted early Monday morning.</li></ul>`,
-  log: () => `<h2>Changes</h2><p>Every change to the league, and who made it.${isAdmin() ? '' : ' Only the admin can undo a change.'}</p>` + (S.log.map(e => `<div class="log"><div>${esc(e.text)}<br><span class="soft">${new Date(e.at).toLocaleString('en-US', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Los_Angeles'})}${e.by ? ` by ${esc(e.by)}` : ''}</span></div>${isAdmin() && e.patch && !e.undone ? `<button class="alt" data-undo="${e.id}">Undo</button>` : e.undone ? '<span class="soft">Undone</span>' : ''}</div>`).join('') || '<p>Nothing yet.</p>'),
+  log: () => `<h2>Changes</h2><p>Every change to the league, and who made it.</p>` + (S.log.map(e => `<div class="log"><div>${esc(e.text)}<br><span class="soft">${new Date(e.at).toLocaleString('en-US', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Los_Angeles'})}${e.by ? ` by ${esc(e.by)}` : ''}</span></div>${isAdmin() && e.patch && !e.undone ? `<button class="alt" data-undo="${e.id}">Undo</button>` : e.undone ? '<span class="soft">Undone</span>' : ''}</div>`).join('') || '<p>Nothing yet.</p>'),
   admin() {
     if (!user) return '<h2>Admin</h2><p>Sign in on the My picks tab with the admin email.</p>';
     if (!!user.email && user.email.toLowerCase() === CONFIG.adminEmail.toLowerCase() && !user.verified) return `<h2>Confirm your email</h2><p>Before the site treats you as the admin, confirm that you own ${esc(user.email)}. Send the email, click the link in it, then come back and click I've confirmed it.</p><div class="row"><button class="go" id="verify">Send confirmation email</button><button class="alt" id="recheck">I've confirmed it</button></div>`;
@@ -467,7 +467,8 @@ addEventListener('resize', draw);
 function render() {
   const n = nextRace();
   $('#next').textContent = n < 0 ? 'All 26 races are locked.' : `Next deadline: ${day(RACES[n].date, 1)}, 11:59 PM Pacific for ${RACES[n].track}`;
-  $('#nav').innerHTML = Object.entries(TABS).map(([k, v]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}>${v}</button>`).join('');
+  if (tab === 'log' && !isAdmin()) tab = 'board';
+  $('#nav').innerHTML = Object.entries(TABS).filter(([k]) => k !== 'log' || isAdmin()).map(([k, v]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}>${v}</button>`).join('');
   $('#main').innerHTML = (note ? `<p class="msg ${note.bad ? 'bad' : ''}" role="status">${esc(note.text)}</p>` : '') + (loaded ? views[tab]() : '<p>Loading the league…</p>');
   if (DEMO) $('#fake').value = get('league-now') || ''; draw();
 }
@@ -539,8 +540,8 @@ function demoBackend() {
   const K = 'league-demo', U = 'league-demo-users', C = 'league-demo-user', users = () => JSON.parse(get(U) || '{}');
   const read = () => JSON.parse(get(K) || '{"players":{},"results":{},"log":{}}'), watchers = [], logins = [];
   const current = () => { const e = get(C), u = e && users()[e]; return u ? {uid: u.uid, email: e, verified: true} : null; };
-  const emit = () => { const d = read(), v = {players: d.players, results: d.results, log: Object.values(d.log).sort((a, b) => b.id - a.id).slice(0, 300)}; watchers.forEach(f => f(clone(v))); };
-  const tell = () => logins.forEach(f => f(current()));
+  const emit = () => { const d = read(), v = {players: d.players, results: d.results, log: adminUser(current()) ? Object.values(d.log).sort((a, b) => b.id - a.id).slice(0, 300) : []}; watchers.forEach(f => f(clone(v))); };
+  const tell = () => { logins.forEach(f => f(current())); emit(); };
   const no = code => Promise.reject(Object.assign(new Error(code), {code}));
   const sorted = o => JSON.stringify(Object.entries(o || {}).sort());
   function allowed(u, d, n, w) { // mirrors firestore.rules
@@ -582,21 +583,30 @@ if (CONFIG.firebase.apiKey) {
     const [{initializeApp}, A, F] = await Promise.all(['app', 'auth', 'firestore'].map(n => import(`${base}firebase-${n}.js`)));
     const app = initializeApp(CONFIG.firebase), auth = A.getAuth(app), db = F.getFirestore(app);
     const data = {players: {}, results: {}, log: []}, got = new Set(), watchers = [];
-    const emit = () => { if (got.size === 3) watchers.forEach(f => f({players: {...data.players}, results: {...data.results}, log: [...data.log]})); };
+    const emit = () => { if (got.size === 2) watchers.forEach(f => f({players: {...data.players}, results: {...data.results}, log: [...data.log]})); };
     const bad = e => { console.error(e); failLoad(); };
     const map = s => Object.fromEntries(s.docs.map(d => [d.id, d.data()]));
     F.onSnapshot(F.collection(db, 'players'), s => { data.players = map(s); got.add('players'); emit(); }, bad);
     F.onSnapshot(F.collection(db, 'results'), s => { data.results = map(s); got.add('results'); emit(); }, bad);
-    F.onSnapshot(F.query(F.collection(db, 'log'), F.orderBy('id', 'desc'), F.limit(300)), s => { data.log = s.docs.map(d => d.data()); got.add('log'); emit(); }, bad);
     const person = x => x && {uid: x.uid, email: x.email, verified: x.emailVerified};
+    // The database lets only the admin read the changes list, so ask for it only once the admin is signed in.
+    let stopLog = null;
+    const watchLog = async () => {
+      if (!adminUser(person(auth.currentUser))) { stopLog?.(); stopLog = null; if (data.log.length) { data.log = []; emit(); } return; }
+      if (stopLog) return;
+      stopLog = () => {};
+      try { await auth.currentUser.getIdToken(true); } catch (e) { console.error(e); } // a fresh token says the email is confirmed
+      if (!adminUser(person(auth.currentUser))) { stopLog = null; return; }
+      stopLog = F.onSnapshot(F.query(F.collection(db, 'log'), F.orderBy('id', 'desc'), F.limit(300)), s => { data.log = s.docs.map(d => d.data()); emit(); }, e => { console.error(e); stopLog = null; });
+    };
     start({
       watch: f => { watchers.push(f); emit(); },
-      onUser: f => A.onAuthStateChanged(auth, x => f(person(x))),
+      onUser: f => A.onAuthStateChanged(auth, x => { f(person(x)); watchLog(); }),
       signIn: (e, p) => A.signInWithEmailAndPassword(auth, e, p),
       signUp: (e, p) => A.createUserWithEmailAndPassword(auth, e, p),
       reset: e => A.sendPasswordResetEmail(auth, e),
       verify: () => A.sendEmailVerification(auth.currentUser),
-      refresh: async () => { await auth.currentUser?.reload(); await auth.currentUser?.getIdToken(true); return person(auth.currentUser); },
+      refresh: async () => { await auth.currentUser?.reload(); await auth.currentUser?.getIdToken(true); watchLog(); return person(auth.currentUser); },
       signOut: () => A.signOut(auth),
       commit: ws => { const b = F.writeBatch(db); ws.forEach(w => w.del ? b.delete(F.doc(db, w.path)) : b.set(F.doc(db, w.path), w.data)); return b.commit(); }
     });

@@ -58,9 +58,9 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
-    // The Changes page. Players add entries for their own changes. Only the admin can change or remove entries.
+    // The Changes page. Players add entries for their own changes. Only the admin can see, change or remove entries.
     match /log/{id} {
-      allow read: if true;
+      allow read: if isAdmin();
       allow create: if isAdmin() || (signedIn() && request.resource.data.uid == request.auth.uid
         && request.resource.data.by == getAfter(/databases/$(database)/documents/players/$(request.auth.uid)).data.nick
         && request.resource.data.text is string && request.resource.data.text.size() < 1000 && !('undone' in request.resource.data));
